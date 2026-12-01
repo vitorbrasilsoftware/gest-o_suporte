@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=32" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
-  <script src="auth.js?v=10"></script>
+  <script src="auth.js?v=14"></script>
 </head>
 <body>
   <main class="container">
@@ -85,6 +85,7 @@
               <th>E-mail</th>
               <th>Perfil</th>
               <th>Situação</th>
+              <th>Técnico vinculado</th>
               <th>Rotinas</th>
               <th>Cadastro</th>
               <th>Ações</th>
@@ -94,7 +95,7 @@
         </table>
       </div>
       <div id="usuarioEmptyState" class="empty">Nenhum usuário encontrado.</div>
-      <p class="helper-text usuarios-hint">Quem se cadastra por conta própria em "Solicitar acesso" aparece aqui como <strong>Inativo</strong> até ser ativado.</p>
+      <p class="helper-text usuarios-hint">Novos acessos são cadastrados aqui em "Cadastrar usuário". Quem esquecer a senha: use "Redefinir senha" na linha do usuário. Em "Técnico vinculado", escolha o cadastro de técnico (Setup) de cada usuário: é o que define quais SPEDs, procedimentos e atualizações ele vê.</p>
     </section>
   </main>
 
@@ -162,6 +163,41 @@
     </div>
   </dialog>
 
-  <script src="script.js?v=34"></script>
+  <!-- Modal: redefinir senha (admin) -->
+  <dialog id="usuarioSenhaModal" class="popup-modal popup-modal-medium" aria-labelledby="usuarioSenhaModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="usuarioSenhaModalTitle">Redefinir senha</h2>
+        <button type="button" class="icon-button" data-close-modal="usuarioSenhaModal" aria-label="Fechar">X</button>
+      </div>
+      <form id="usuarioSenhaForm" novalidate>
+        <input type="hidden" id="usuarioSenhaId" />
+        <p class="helper-text" id="usuarioSenhaInfo"></p>
+        <div class="form-grid">
+          <div class="col-6">
+            <label for="usuarioSenhaNova">Senha provisória</label>
+            <input id="usuarioSenhaNova" type="password" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="col-6">
+            <label for="usuarioSenhaConfirma">Confirmar senha</label>
+            <input id="usuarioSenhaConfirma" type="password" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="col-12">
+            <label class="usuario-rotina-item" for="usuarioSenhaTrocar">
+              <input type="checkbox" id="usuarioSenhaTrocar" checked />
+              <span>Exigir que o usuário defina uma nova senha no próximo acesso</span>
+            </label>
+          </div>
+        </div>
+        <p class="helper-text">Nenhum e-mail é enviado: informe a senha provisória ao usuário.</p>
+        <div class="actions">
+          <button type="submit">Redefinir senha</button>
+          <button type="button" class="ghost" data-close-modal="usuarioSenhaModal">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <script src="script.js?v=37"></script>
 </body>
 </html>

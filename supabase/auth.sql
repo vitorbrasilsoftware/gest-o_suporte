@@ -7,9 +7,14 @@
 -- Papéis:
 --   admin    → acesso total: Setup, Usuários, importar backup, "Limpar todos",
 --              excluir clientes, cadastro de técnicos e tipos de procedimento.
---   tecnico  → lê tudo; cria/edita/exclui SPED, procedimentos, problemas e
---              implantações; cria/edita clientes (sem excluir).
---   consulta → somente leitura.
+--   tecnico  → lê tudo, exceto SPED e procedimentos, onde só vê os atribuídos
+--              a ele (procedimentos: também altera; SPED: só cria — editar e
+--              excluir SPED é do admin); cria/edita/exclui problemas e implantações;
+--              cria/edita clientes (sem excluir).
+--   consulta → somente leitura; não vê SPED nem procedimentos (só vê o que é
+--              atribuído a cada técnico, e consulta não é técnico).
+--   qualidade → somente leitura; vê os TDIs de todos os técnicos (tdis.sql).
+--              Por padrão só a rotina TDI no menu (configurável pelo admin).
 --
 -- Usuários novos entram com papel "consulta" e INATIVOS — só acessam o sistema
 -- depois que um administrador os ativa em usuarios.html.
@@ -21,11 +26,16 @@ create table if not exists public.perfis (
   id          uuid primary key references auth.users (id) on delete cascade,
   nome        text not null default '',
   email       text not null default '',
-  papel       text not null default 'consulta' check (papel in ('admin', 'tecnico', 'consulta')),
+  papel       text not null default 'consulta',
   ativo       boolean not null default false,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
+
+-- Papéis válidos (constraint recriada para incluir perfis novos, ex.: qualidade)
+alter table public.perfis drop constraint if exists perfis_papel_check;
+alter table public.perfis add constraint perfis_papel_check
+  check (papel in ('admin', 'tecnico', 'consulta', 'qualidade'));
 
 -- ── Papel do usuário logado (null = sem acesso) ─────────────────────────────
 -- SECURITY DEFINER para poder ser usada dentro das policies de "perfis" sem
@@ -43,6 +53,38 @@ $$;
 
 revoke all on function public.papel_atual() from public, anon;
 grant execute on function public.papel_atual() to authenticated;
+
+-- ── O registro é do técnico logado? ─────────────────────────────────────────
+-- Usado nas tabelas em que o técnico só vê o que está atribuído a ele
+-- (procedimentos, sped_corrections e, em atualizacoes.sql, atualizacoes).
+-- Vínculo usuário ↔ técnico: cadastro em "tecnicos" com o mesmo e-mail do perfil
+-- ou, sem isso, nome do perfil igual ao nome do técnico (sem diferenciar
+-- maiúsculas e espaços nas pontas).
+
+create or replace function public.tecnico_e_do_usuario(tecnico_registro text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.perfis p
+    where p.id = auth.uid() and p.ativo
+      and (
+        lower(trim(p.nome)) = lower(trim(coalesce(tecnico_registro, '')))
+        or exists (
+          select 1 from public.tecnicos t
+          where lower(trim(t.email)) = lower(trim(p.email)) and trim(p.email) <> ''
+            and lower(trim(t.nome)) = lower(trim(coalesce(tecnico_registro, '')))
+        )
+      )
+  )
+$$;
+
+revoke all on function public.tecnico_e_do_usuario(text) from public, anon;
+grant execute on function public.tecnico_e_do_usuario(text) to authenticated;
 
 -- ── Cria o perfil automaticamente quando um usuário é cadastrado ────────────
 
@@ -144,6 +186,9 @@ declare
                                'sped_clients', 'sped_corrections', 'issues', 'implantacoes'];
   operacionais text[] := array['procedimentos', 'sped_clients', 'sped_corrections', 'issues', 'implantacoes'];
   cadastros    text[] := array['tecnicos', 'tipos_procedimento'];
+  -- Admin vê tudo; técnico só os registros atribuídos a ele; consulta nada.
+  atribuidas   text[] := array['procedimentos', 'sped_corrections'];
+  regra        text   := '(public.papel_atual() = ''admin'' or (public.papel_atual() = ''tecnico'' and public.tecnico_e_do_usuario(tecnico)))';
 begin
   foreach t in array todas loop
     execute format('alter table public.%I enable row level security', t);
@@ -155,14 +200,40 @@ begin
     execute format('revoke all on public.%I from anon', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
 
-    execute format(
-      'create policy "leitura" on public.%I for select to authenticated using (public.papel_atual() is not null)', t);
+    if t = any(atribuidas) then
+      execute format('create policy "leitura" on public.%I for select to authenticated using %s', t, regra);
+    else
+      execute format(
+        'create policy "leitura" on public.%I for select to authenticated using (public.papel_atual() is not null)', t);
+    end if;
   end loop;
 
-  -- SPED, procedimentos, problemas, implantações: admin e técnico escrevem
+  -- Procedimentos: técnico cria/edita/exclui só o que é dele.
+  -- SPED: técnico só cria (o que é dele); editar/excluir é só do admin
+  -- (mesma regra de supabase/sped_somente_admin.sql).
+  foreach t in array atribuidas loop
+    execute format('create policy "escrita_insert" on public.%I for insert to authenticated with check %s', t, regra);
+    if t = 'sped_corrections' then
+      execute format('create policy "escrita_update" on public.%I for update to authenticated using (public.papel_atual() = ''admin'') with check (public.papel_atual() = ''admin'')', t);
+      execute format('create policy "escrita_delete" on public.%I for delete to authenticated using (public.papel_atual() = ''admin'')', t);
+    else
+      execute format('create policy "escrita_update" on public.%I for update to authenticated using %s with check %s', t, regra, regra);
+      execute format('create policy "escrita_delete" on public.%I for delete to authenticated using %s', t, regra);
+    end if;
+  end loop;
+
+  -- Clientes do SPED, problemas, implantações: admin e técnico escrevem
   foreach t in array operacionais loop
+    if t = any(atribuidas) then continue; end if;
     execute format(
       'create policy "escrita_insert" on public.%I for insert to authenticated with check (public.papel_atual() in (''admin'', ''tecnico''))', t);
+    -- Clientes do SPED: técnico só cadastra; editar/excluir é só do admin
+    -- (mesma regra de supabase/sped_somente_admin.sql).
+    if t = 'sped_clients' then
+      execute format('create policy "escrita_update" on public.%I for update to authenticated using (public.papel_atual() = ''admin'') with check (public.papel_atual() = ''admin'')', t);
+      execute format('create policy "escrita_delete" on public.%I for delete to authenticated using (public.papel_atual() = ''admin'')', t);
+      continue;
+    end if;
     execute format(
       'create policy "escrita_update" on public.%I for update to authenticated using (public.papel_atual() in (''admin'', ''tecnico'')) with check (public.papel_atual() in (''admin'', ''tecnico''))', t);
     execute format(

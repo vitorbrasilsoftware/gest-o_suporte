@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=32" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
-  <script src="auth.js?v=10"></script>
+  <script src="auth.js?v=14"></script>
 </head>
 <body class="auth-page">
   <main class="auth-layout">
@@ -37,53 +37,6 @@
           </div>
           <button type="submit" class="auth-submit">Entrar</button>
         </form>
-        <div class="auth-links">
-          <a href="#" class="text-link" data-auth-view="recuperar">Esqueci minha senha</a>
-          <a href="#" class="text-link" data-auth-view="cadastro">Solicitar acesso</a>
-        </div>
-      </div>
-
-      <div id="signupView" hidden>
-        <h2>Solicitar acesso</h2>
-        <p class="helper-text">Sua conta fica pendente até um administrador liberar o acesso e definir seu perfil.</p>
-        <form id="signupForm" novalidate>
-          <div class="auth-field">
-            <label for="signupNome">Nome</label>
-            <input id="signupNome" autocomplete="name" required />
-          </div>
-          <div class="auth-field">
-            <label for="signupEmail">E-mail</label>
-            <input id="signupEmail" type="email" autocomplete="email" required />
-          </div>
-          <div class="auth-field">
-            <label for="signupSenha">Senha</label>
-            <input id="signupSenha" type="password" autocomplete="new-password" minlength="8" required />
-            <small>Mínimo de 8 caracteres.</small>
-          </div>
-          <div class="auth-field">
-            <label for="signupConfirma">Confirmar senha</label>
-            <input id="signupConfirma" type="password" autocomplete="new-password" minlength="8" required />
-          </div>
-          <button type="submit" class="auth-submit">Enviar solicitação</button>
-        </form>
-        <div class="auth-links">
-          <a href="#" class="text-link" data-auth-view="login">Voltar para o login</a>
-        </div>
-      </div>
-
-      <div id="recoverView" hidden>
-        <h2>Recuperar senha</h2>
-        <p class="helper-text">Enviaremos um link para você criar uma nova senha.</p>
-        <form id="recoverForm" novalidate>
-          <div class="auth-field">
-            <label for="recoverEmail">E-mail</label>
-            <input id="recoverEmail" type="email" autocomplete="email" required />
-          </div>
-          <button type="submit" class="auth-submit">Enviar link</button>
-        </form>
-        <div class="auth-links">
-          <a href="#" class="text-link" data-auth-view="login">Voltar para o login</a>
-        </div>
       </div>
 
       <div id="resetView" hidden>

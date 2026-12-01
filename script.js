@@ -16,6 +16,8 @@ const state = {
   tiposProcedimento: [],
   implantacoes: [],
   usuarios: [],
+  // Grupos por técnico abertos (admin): { proc|sped|atu: Set(nome normalizado) }
+  gruposTecnicoAbertos: {},
   fvCiencias: [],
   escala: null,
   escalaExcecoes: [],
@@ -277,6 +279,13 @@ const refs = {
   usuarioRotinasLista: document.getElementById("usuarioRotinasLista"),
   usuarioRotinasTodasBtn: document.getElementById("usuarioRotinasTodasBtn"),
   usuarioRotinasNenhumaBtn: document.getElementById("usuarioRotinasNenhumaBtn"),
+  usuarioSenhaModal: document.getElementById("usuarioSenhaModal"),
+  usuarioSenhaForm: document.getElementById("usuarioSenhaForm"),
+  usuarioSenhaId: document.getElementById("usuarioSenhaId"),
+  usuarioSenhaInfo: document.getElementById("usuarioSenhaInfo"),
+  usuarioSenhaNova: document.getElementById("usuarioSenhaNova"),
+  usuarioSenhaConfirma: document.getElementById("usuarioSenhaConfirma"),
+  usuarioSenhaTrocar: document.getElementById("usuarioSenhaTrocar"),
   atuAviso: document.getElementById("atuAviso"),
   atuSearchInput: document.getElementById("atuSearchInput"),
   atuTipoFilter: document.getElementById("atuTipoFilter"),
@@ -284,6 +293,7 @@ const refs = {
   atuTecnicoFilter: document.getElementById("atuTecnicoFilter"),
   atuTableBody: document.getElementById("atuTableBody"),
   atuEmptyState: document.getElementById("atuEmptyState"),
+  atuGroupedList: document.getElementById("atuGroupedList"),
   atuFormModal: document.getElementById("atuFormModal"),
   atuFormModalTitle: document.getElementById("atuFormModalTitle"),
   atuForm: document.getElementById("atuForm"),
@@ -649,6 +659,7 @@ addListener(refs.usuarioStatusFilter, "change", renderUsuarios);
 addListener(refs.showUsuarioFormBtn, "click", focusUsuarioForm);
 addListener(refs.usuarioForm, "submit", saveUsuario);
 addListener(refs.usuarioRotinasForm, "submit", saveUsuarioRotinas);
+addListener(refs.usuarioSenhaForm, "submit", saveUsuarioSenha);
 addListener(refs.usuarioRotinasTodasBtn, "click", () => marcarUsuarioRotinas(true));
 addListener(refs.usuarioRotinasNenhumaBtn, "click", () => marcarUsuarioRotinas(false));
 addListener(refs.cancelUsuarioBtn, "click", () => closeModal(refs.usuarioFormModal));
@@ -690,7 +701,7 @@ async function initApp() {
   try {
     await loadData();
     await migrateLocalStorageData();
-    if (refs.usuarioTableBody) await loadUsuarios();
+    if (refs.usuarioTableBody || refs.tecnicoTableBody) await loadUsuarios();
     if (refs.fvCienciaTableBody) await loadFvCiencias();
     if (refs.escalaTurnosGrid) await loadEscala();
     if (refs.atuTableBody) await loadAtualizacoes();
@@ -966,7 +977,7 @@ function fixarTecnicoDoUsuario(input) {
 }
 
 function avisarTecnicoNaoVinculado() {
-  alert("Seu usuário não está vinculado a um técnico. Peça ao administrador para cadastrar seu e-mail no técnico, em Setup.");
+  alert("Seu usuário não está vinculado a um técnico. Peça ao administrador para vincular seu usuário a um técnico, em Usuários.");
 }
 
 function refreshCurrentView() {
@@ -2213,6 +2224,16 @@ function renderProcedimentos() {
     if (tableWrap) tableWrap.style.display = "none";
     if (refs.procGroupedList) refs.procGroupedList.style.display = "";
     renderProcGrouped(filtered);
+  } else if (agruparPorTecnico() && refs.procGroupedList) {
+    // Admin: agendados agrupados por técnico.
+    if (tableWrap) tableWrap.style.display = "none";
+    refs.procGroupedList.style.display = "";
+    refs.procGroupedList.innerHTML = renderGruposPorTecnico("proc", filtered, {
+      thead: `<tr><th>Cliente</th><th>Tipo</th><th>Status</th><th>Técnico</th><th>Telefone</th>
+        <th>Data agendamento</th><th>Horário</th><th>Finalizado em</th><th class="col-dias">Dias</th><th>Ações</th></tr>`,
+      renderRow: renderProcTableRow,
+      atrasado: (item) => dataJaPassou(item.dataAgendamento),
+    });
   } else {
     if (tableWrap) tableWrap.style.display = "";
     if (refs.procGroupedList) refs.procGroupedList.style.display = "none";
@@ -2385,15 +2406,26 @@ function renderSpedCorrections() {
   });
 
   const tableWrap = refs.spedTableBody ? refs.spedTableBody.closest(".table-wrap") : null;
+  const spedThead = `<tr><th>Cliente</th><th>Competência</th><th>Tipo</th><th>Status</th><th>Técnico</th><th class="sped-col-extra">Telefone</th><th>Agendamento</th><th class="sped-col-extra">Horário</th><th>Finalizado em</th><th>Observação</th><th>Ações</th></tr>`;
   if (state.activeSpedTab === "corrigido") {
     if (tableWrap) tableWrap.style.display = "none";
     if (refs.spedGroupedList) refs.spedGroupedList.style.display = "";
     renderSpedGrouped(filtered);
+  } else if (agruparPorTecnico() && refs.spedGroupedList) {
+    // Admin: agendados agrupados por técnico.
+    if (tableWrap) tableWrap.style.display = "none";
+    refs.spedGroupedList.style.display = "";
+    refs.spedGroupedList.innerHTML = renderGruposPorTecnico("sped", filtered, {
+      thead: spedThead,
+      renderRow: renderSpedTableRow,
+      tableClass: "sped-table",
+      atrasado: (item) => dataJaPassou(getSpedDateValue(item, "dataAgendamento", "data_agendamento")),
+    });
   } else {
     if (tableWrap) tableWrap.style.display = "";
     if (refs.spedGroupedList) refs.spedGroupedList.style.display = "none";
     const thead = refs.spedTableBody ? refs.spedTableBody.closest("table").querySelector("thead") : null;
-    if (thead) thead.innerHTML = `<tr><th>Cliente</th><th>Competência</th><th>Tipo</th><th>Status</th><th>Técnico</th><th class="sped-col-extra">Telefone</th><th>Agendamento</th><th class="sped-col-extra">Horário</th><th>Finalizado em</th><th>Observação</th><th>Ações</th></tr>`;
+    if (thead) thead.innerHTML = spedThead;
     refs.spedTableBody.innerHTML = filtered.map(renderSpedTableRow).join("");
   }
 
@@ -2777,6 +2809,74 @@ function toggleSpedGroup(header) {
   if (toggle) toggle.textContent = isCollapsed ? "▾" : "▸";
   header.setAttribute("aria-expanded", String(isCollapsed));
 }
+
+// ── Agrupamento por técnico (o usuário pediu) ────────────────────────────────
+// O admin vê os registros de todos os técnicos: as listas de pendentes de
+// procedimentos, SPED e atualizações viram grupos recolhíveis por técnico
+// (fechados por padrão; os abertos são lembrados entre re-renderizações).
+// O técnico só vê os dele, então continua com a tabela simples.
+
+function agruparPorTecnico() {
+  return Boolean(window.auth && window.auth.can("admin"));
+}
+
+// Data de storage (DD/MM/YYYY) já passou? Sem data = não atrasado.
+function dataJaPassou(stored) {
+  const ordem = atuDataOrdem(formatDate(stored || ""));
+  return ordem !== 99999999 && ordem < atuDataOrdem(atuHojeStorage());
+}
+
+function renderGruposPorTecnico(chave, items, { thead, renderRow, tableClass = "", atrasado = null }) {
+  const abertos = state.gruposTecnicoAbertos[chave] || (state.gruposTecnicoAbertos[chave] = new Set());
+  const grupos = new Map();
+  items.forEach((item) => {
+    const nome = String(item.tecnico || "").trim() || "Sem técnico";
+    const k = normalizeText(nome);
+    if (!grupos.has(k)) grupos.set(k, { nome, items: [] });
+    grupos.get(k).items.push(item);
+  });
+  const ordenados = [...grupos.entries()].sort(([, a], [, b]) =>
+    (a.nome === "Sem técnico") - (b.nome === "Sem técnico") || a.nome.localeCompare(b.nome, "pt-BR"));
+
+  return ordenados.map(([k, g]) => {
+    const aberto = abertos.has(k);
+    const qtd = g.items.length;
+    const qtdAtrasados = atrasado ? g.items.filter(atrasado).length : 0;
+    return `
+      <div class="sped-group">
+        <div class="sped-group-header" role="button" tabindex="0" aria-expanded="${aberto}"
+          data-grupo-chave="${escapeAttribute(chave)}" data-grupo-tecnico="${escapeAttribute(k)}"
+          onclick="toggleGrupoTecnico(this)"
+          onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleGrupoTecnico(this); }">
+          <span class="sped-group-title">${escapeHtml(g.nome)}</span>
+          <div class="sped-group-header-right">
+            ${qtdAtrasados ? `<span class="status status-pendente">${qtdAtrasados} ${qtdAtrasados === 1 ? "atrasado" : "atrasados"}</span>` : ""}
+            <span class="sped-group-count">${qtd} ${qtd === 1 ? "item" : "itens"}</span>
+            <span class="sped-group-toggle" aria-hidden="true">${aberto ? "▾" : "▸"}</span>
+          </div>
+        </div>
+        <div class="sped-group-items"${aberto ? "" : ' style="display:none"'}>
+          <div class="table-wrap">
+            <table${tableClass ? ` class="${tableClass}"` : ""}>
+              <thead>${thead}</thead>
+              <tbody>${g.items.map(renderRow).join("")}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function toggleGrupoTecnico(header) {
+  toggleSpedGroup(header);
+  const chave = header.getAttribute("data-grupo-chave");
+  const abertos = state.gruposTecnicoAbertos[chave] || (state.gruposTecnicoAbertos[chave] = new Set());
+  const k = header.getAttribute("data-grupo-tecnico");
+  if (header.getAttribute("aria-expanded") === "true") abertos.add(k);
+  else abertos.delete(k);
+}
+
+window.toggleGrupoTecnico = toggleGrupoTecnico;
 
 // ── Diário do Cliente ────────────────────────────────────────────────────────
 
@@ -4720,7 +4820,7 @@ function renderAtualizacoes() {
   const podeGerenciar = atuEhAdmin();
   const hoje = atuDataOrdem(atuHojeStorage());
 
-  refs.atuTableBody.innerHTML = filtrados.map((a) => {
+  const renderAtuRow = (a) => {
     const atrasada = !a.realizada && a.dataPrevista && atuDataOrdem(a.dataPrevista) < hoje;
     const detalhe = [a.versao && `Versão ${a.versao}`, a.tipo === "estacao" && a.estacoes].filter(Boolean).join(" · ");
     const situacaoHtml = a.realizada
@@ -4740,7 +4840,24 @@ function renderAtualizacoes() {
       <td>${situacaoHtml}</td>
       <td class="atu-acoes">${acoes}</td>
     </tr>`;
-  }).join("");
+  };
+
+  // Admin: agrupado por técnico; técnico (só as dele): tabela simples.
+  const tableWrap = refs.atuTableBody.closest(".table-wrap");
+  const agrupar = agruparPorTecnico() && refs.atuGroupedList;
+  if (tableWrap) tableWrap.style.display = agrupar ? "none" : "";
+  if (refs.atuGroupedList) refs.atuGroupedList.style.display = agrupar ? "" : "none";
+  if (agrupar) {
+    refs.atuTableBody.innerHTML = "";
+    refs.atuGroupedList.innerHTML = renderGruposPorTecnico("atu", filtrados, {
+      thead: `<tr><th>Tipo</th><th>Cliente</th><th>Versão / estações</th><th>Técnico responsável</th><th>Data prevista</th><th>Situação</th><th>Ações</th></tr>`,
+      renderRow: renderAtuRow,
+      tableClass: "atu-table",
+      atrasado: (a) => !a.realizada && dataJaPassou(a.dataPrevista),
+    });
+  } else {
+    refs.atuTableBody.innerHTML = filtrados.map(renderAtuRow).join("");
+  }
 
   if (refs.atuEmptyState) {
     refs.atuEmptyState.style.display = filtrados.length ? "none" : "block";
@@ -5715,6 +5832,8 @@ function toUsuarioJs(row) {
     ativo: row.ativo === true,
     // null = todas as rotinas liberadas (ver supabase/perfis_rotinas.sql)
     rotinas: Array.isArray(row.rotinas) ? row.rotinas : null,
+    // senha provisória pendente de troca (ver supabase/redefinir_senha.sql)
+    trocarSenha: row.trocar_senha === true,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -5747,9 +5866,10 @@ function renderUsuarios() {
     ).join("");
     const acao = souEu
       ? ""
-      : u.ativo
+      : (u.ativo
         ? `<button type="button" class="ghost" onclick="toggleUsuarioAtivo('${id}', false)">Desativar</button>`
-        : `<button type="button" onclick="toggleUsuarioAtivo('${id}', true)">Ativar</button>`;
+        : `<button type="button" onclick="toggleUsuarioAtivo('${id}', true)">Ativar</button>`) +
+        `<button type="button" class="ghost" onclick="openUsuarioSenha('${id}')">Redefinir senha</button>`;
     return `
     <tr>
       <td><strong>${escapeHtml(u.nome || "—")}</strong>${souEu ? ' <span class="user-you-badge">você</span>' : ""}</td>
@@ -5758,7 +5878,8 @@ function renderUsuarios() {
         <select class="usuario-papel-select" aria-label="Perfil de ${escapeAttribute(u.nome || u.email)}"
           onchange="changeUsuarioPapel('${id}', this.value)"${souEu ? ' disabled title="Você não pode alterar o próprio perfil"' : ""}>${options}</select>
       </td>
-      <td><span class="status ${u.ativo ? "status-ativo" : "status-inativo"}">${u.ativo ? "Ativo" : "Inativo"}</span></td>
+      <td><span class="status ${u.ativo ? "status-ativo" : "status-inativo"}">${u.ativo ? "Ativo" : "Inativo"}</span>${u.trocarSenha ? '<br><small class="helper-text" title="Entrou com senha provisória e ainda não definiu a nova">Troca de senha pendente</small>' : ""}</td>
+      <td>${usuarioTecnicoCelula(u, id)}</td>
       <td>${usuarioRotinasCelula(u, id)}</td>
       <td>${escapeHtml(u.createdAt ? new Date(u.createdAt).toLocaleDateString("pt-BR") : "")}</td>
       <td><div class="small-actions">${acao}</div></td>
@@ -5808,6 +5929,88 @@ function toggleUsuarioAtivo(id, ativo) {
   if (!item) return;
   if (!confirm(`${ativo ? "Ativar" : "Desativar"} o acesso de ${item.nome || item.email}?`)) return;
   return updateUsuario(id, { ativo });
+}
+
+// ── Vínculo usuário ↔ técnico (o usuário pediu) ──
+// Mesmo critério da RLS (tecnico_e_do_usuario): técnico com o mesmo e-mail do
+// perfil; senão, técnico com o mesmo nome do perfil. Vincular = gravar o e-mail
+// de login do usuário no cadastro do técnico (nada é renomeado nos registros).
+
+function tecnicoVinculadoDoUsuario(u) {
+  const email = normalizeText(u && u.email);
+  const tecnicos = state.tecnicos || [];
+  const porEmail = email && tecnicos.find((t) => t.nome && normalizeText(t.email) === email);
+  if (porEmail) return { tecnico: porEmail, via: "email" };
+  const nome = normalizeText(u && u.nome);
+  const porNome = nome && tecnicos.find((t) => normalizeText(t.nome) === nome);
+  return porNome ? { tecnico: porNome, via: "nome" } : null;
+}
+
+function usuarioVinculadoDoTecnico(t) {
+  const usuarios = state.usuarios || [];
+  const email = normalizeText(t && t.email);
+  const porEmail = email && usuarios.find((u) => normalizeText(u.email) === email);
+  if (porEmail) return porEmail;
+  const nome = normalizeText(t && t.nome);
+  return (nome && usuarios.find((u) => normalizeText(u.nome) === nome)) || null;
+}
+
+function usuarioTecnicoCelula(u, id) {
+  const vinculo = tecnicoVinculadoDoUsuario(u);
+  const atual = vinculo ? String(vinculo.tecnico.id) : "";
+  const options = [`<option value="">— Nenhum —</option>`].concat(
+    (state.tecnicos || []).filter((t) => t.nome).map((t) =>
+      `<option value="${escapeAttribute(String(t.id))}"${String(t.id) === atual ? " selected" : ""}>${escapeHtml(t.nome)}</option>`)
+  ).join("");
+  const semVinculo = !vinculo && u.papel === "tecnico";
+  const nota = vinculo && vinculo.via === "nome"
+    ? '<br><small class="helper-text">Vinculado pelo nome igual</small>'
+    : semVinculo ? '<br><small class="usuario-sem-tecnico">Sem técnico: não vê SPED, procedimentos nem atualizações</small>' : "";
+  return `<select class="usuario-papel-select" aria-label="Técnico vinculado a ${escapeAttribute(u.nome || u.email)}"
+    onchange="vincularTecnicoUsuario('${id}', this.value)">${options}</select>${nota}`;
+}
+
+async function vincularTecnicoUsuario(usuarioId, tecnicoId) {
+  const u = state.usuarios.find((x) => String(x.id) === String(usuarioId));
+  if (!u) return;
+  const email = String(u.email || "").trim();
+  if (!email) { alert("Este usuário está sem e-mail."); renderUsuarios(); return; }
+  const novo = tecnicoId ? state.tecnicos.find((t) => String(t.id) === String(tecnicoId)) : null;
+  const vinculo = tecnicoVinculadoDoUsuario(u);
+
+  let msg;
+  if (novo) {
+    msg = `Vincular o usuário ${u.nome || email} ao técnico "${novo.nome}"?\n\n` +
+      `Ele passa a ver os SPEDs, procedimentos e atualizações atribuídos a "${novo.nome}". Nenhum registro é alterado.`;
+    const dono = novo.email && normalizeText(novo.email) !== normalizeText(email)
+      ? (state.usuarios || []).find((x) => normalizeText(x.email) === normalizeText(novo.email)) : null;
+    if (dono) msg += `\n\nAtenção: este técnico estava vinculado a ${dono.nome || dono.email}, que deixará de ver esses registros.`;
+  } else {
+    msg = `Remover o vínculo do usuário ${u.nome || email} com o técnico "${vinculo ? vinculo.tecnico.nome : ""}"?`;
+    if (vinculo && vinculo.via === "nome") {
+      alert(`O vínculo com "${vinculo.tecnico.nome}" é pelo nome igual ao do usuário. Para desfazer, altere o nome do usuário ou do técnico.`);
+      renderUsuarios();
+      return;
+    }
+  }
+  if (!confirm(msg)) { renderUsuarios(); return; }
+
+  // Tira o e-mail de outros técnicos (um usuário = um técnico) e grava no escolhido.
+  const alteracoes = (state.tecnicos || [])
+    .filter((t) => normalizeText(t.email) === normalizeText(email) && (!novo || String(t.id) !== String(novo.id)))
+    .map((t) => ({ t, email: "" }));
+  if (novo) alteracoes.push({ t: novo, email });
+
+  try {
+    for (const { t, email: novoEmail } of alteracoes) {
+      await sendData(`/api/tecnicos/${encodeURIComponent(String(t.id))}`, "PUT", {
+        id: t.id, nome: t.nome, email: novoEmail, updatedAt: new Date().toISOString(),
+      });
+    }
+  } catch (err) {
+    alert("Erro ao vincular técnico: " + (err.message || JSON.stringify(err)));
+  }
+  renderUsuarios();
 }
 
 // ── Rotinas liberadas por usuário (perfis.rotinas) ──
@@ -5873,8 +6076,64 @@ async function saveUsuarioRotinas(event) {
   await updateUsuario(id, { rotinas });
 }
 
+// ── Redefinir senha (admin, sem e-mail) ──
+// Chama a função admin_redefinir_senha do banco (supabase/redefinir_senha.sql),
+// que confere se quem chama é admin e grava a senha em auth.users.
+
+function openUsuarioSenha(id) {
+  const u = state.usuarios.find((x) => String(x.id) === String(id));
+  if (!u || !refs.usuarioSenhaModal) return;
+  refs.usuarioSenhaForm.reset();
+  refs.usuarioSenhaId.value = u.id;
+  refs.usuarioSenhaTrocar.checked = true;
+  refs.usuarioSenhaInfo.textContent = `Nova senha provisória para ${u.nome || u.email} (${u.email}).` +
+    (u.ativo ? "" : " Atenção: este usuário está inativo — ative-o para que consiga entrar.");
+  openModal(refs.usuarioSenhaModal, refs.usuarioSenhaNova);
+}
+
+async function saveUsuarioSenha(event) {
+  event.preventDefault();
+  if (!window.auth || !window.auth.can("admin")) {
+    alert("Somente administradores podem redefinir senhas.");
+    return;
+  }
+  const id = refs.usuarioSenhaId.value;
+  const senha = refs.usuarioSenhaNova.value;
+  if (!senha || senha.length < 8) { alert("A senha provisória deve ter pelo menos 8 caracteres."); return; }
+  if (senha !== refs.usuarioSenhaConfirma.value) { alert("As senhas não conferem."); return; }
+  const trocar = refs.usuarioSenhaTrocar.checked;
+
+  const submitBtn = event.submitter || refs.usuarioSenhaForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const { error } = await db.rpc("admin_redefinir_senha", {
+      p_usuario: id,
+      p_senha: senha,
+      p_trocar: trocar,
+    });
+    if (error) {
+      const semFuncao = error.code === "PGRST202" || /admin_redefinir_senha/i.test(error.message || "");
+      throw new Error(semFuncao
+        ? "A função de redefinir senha não existe no banco. Rode o script supabase/redefinir_senha.sql no SQL Editor do Supabase."
+        : error.message || JSON.stringify(error));
+    }
+    const u = state.usuarios.find((x) => String(x.id) === String(id));
+    closeModal(refs.usuarioSenhaModal);
+    await loadUsuarios();
+    renderUsuarios();
+    alert(`Senha de ${u ? u.nome || u.email : "usuário"} redefinida. Informe a senha provisória a ele` +
+      (trocar ? " — no próximo acesso ele vai definir a senha definitiva." : "."));
+  } catch (err) {
+    alert("Erro ao redefinir senha: " + (err.message || JSON.stringify(err)));
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+window.openUsuarioSenha = openUsuarioSenha;
 window.openUsuarioRotinas = openUsuarioRotinas;
 window.changeUsuarioPapel = changeUsuarioPapel;
+window.vincularTecnicoUsuario = vincularTecnicoUsuario;
 window.toggleUsuarioAtivo = toggleUsuarioAtivo;
 
 function focusUsuarioForm() {
@@ -6001,6 +6260,7 @@ function renderTecnicos() {
     <tr>
       <td>${escapeHtml(t.nome)}</td>
       <td>${escapeHtml(t.email)}</td>
+      <td>${tecnicoUsuarioCelula(t)}</td>
       <td>
         <div class="small-actions">
           <button type="button" onclick="editTecnico('${escapeAttribute(String(t.id))}')">Editar</button>
@@ -6010,6 +6270,12 @@ function renderTecnicos() {
     </tr>`).join("");
   if (refs.tecnicoEmptyState) refs.tecnicoEmptyState.style.display = filtered.length ? "none" : "block";
   updateShowMoreButton(refs.tecnicoShowMoreWrap, refs.tecnicoShowMoreBtn, "tecnicos", filtered.length);
+}
+
+function tecnicoUsuarioCelula(t) {
+  const u = usuarioVinculadoDoTecnico(t);
+  if (u) return escapeHtml(u.nome || u.email) + (u.ativo ? "" : ` <span class="status status-inativo">Inativo</span>`);
+  return `<span class="usuario-sem-tecnico" title="Nenhum usuário vê os registros deste técnico. Vincule em Usuários.">Sem usuário</span>`;
 }
 
 function renderTecnicoComboMenu(input, menuEl) {

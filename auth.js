@@ -65,9 +65,12 @@
       if (nivel === "write") return this.papel === "admin" || this.papel === "tecnico";
       return Boolean(this.papel);
     },
-    signOut
+    signOut,
+    adicionarVerSenha
   };
   window.auth = auth;
+  // Olho de "ver senha" nos campos de senha (login.html e páginas protegidas).
+  whenDomReady().then(() => adicionarVerSenha());
 
   if (paginaAtual === PAGINA_LOGIN) {
     // Capturado já no carregamento: o supabase-js consome o token do link de
@@ -126,6 +129,8 @@
       });
 
       await whenDomReady();
+      // Senha provisória definida pelo admin: exige a definitiva antes de liberar.
+      if (perfil.trocar_senha === true && !(await exigirNovaSenha())) return false;
       aplicarPermissoes();
       montarMenuLateral();
       avisarAcessoNegado();
@@ -368,6 +373,7 @@
           </form>
         </div>`;
       document.body.appendChild(modal);
+      adicionarVerSenha(modal);
 
       const fechar = () => { modal.close(); document.body.classList.remove("modal-open"); };
       modal.querySelectorAll("[data-auth-close]").forEach((b) => b.addEventListener("click", fechar));
@@ -387,6 +393,7 @@
         const { error } = await db.auth.updateUser({ password: senha });
         btn.disabled = false;
         if (error) return mostrarMensagem(msg, traduzirErro(error), "erro");
+        await concluirTrocaSenha();
         mostrarMensagem(msg, "Senha alterada com sucesso.", "sucesso");
         setTimeout(fechar, 1200);
       });
@@ -398,15 +405,96 @@
     document.body.classList.add("modal-open");
   }
 
+  // Desmarca perfis.trocar_senha (supabase/redefinir_senha.sql). Falha aqui não
+  // desfaz a troca já feita — no pior caso o sistema pede a senha de novo.
+  async function concluirTrocaSenha() {
+    try {
+      const { error } = await db.rpc("concluir_troca_senha");
+      if (error) console.warn("concluir_troca_senha:", error);
+      else if (auth.perfil) auth.perfil.trocar_senha = false;
+    } catch (err) {
+      console.warn("concluir_troca_senha:", err);
+    }
+  }
+
+  // Tela obrigatória "Defina sua nova senha" (perfis.trocar_senha = true): a
+  // página continua oculta (auth-pending) e só o diálogo aparece. Sem cancelar;
+  // a única saída é salvar a nova senha ou sair. Resolve true quando salva.
+  function exigirNovaSenha() {
+    return new Promise((resolve) => {
+      const modal = document.createElement("dialog");
+      modal.id = "authTrocaObrigatoriaModal";
+      modal.className = "popup-modal";
+      modal.style.visibility = "visible";
+      modal.setAttribute("aria-labelledby", "authTrocaObrigatoriaTitle");
+      modal.innerHTML = `
+        <div class="modal-panel">
+          <div class="modal-header">
+            <h2 id="authTrocaObrigatoriaTitle">Defina sua nova senha</h2>
+          </div>
+          <form id="authTrocaObrigatoriaForm" novalidate>
+            <p class="helper-text">Você entrou com uma senha provisória. Crie a sua senha definitiva para continuar.</p>
+            <div class="form-grid">
+              <div class="col-12">
+                <label for="authTrocaNovaSenha">Nova senha</label>
+                <input id="authTrocaNovaSenha" type="password" autocomplete="new-password" minlength="8" required />
+              </div>
+              <div class="col-12">
+                <label for="authTrocaConfirmaSenha">Confirmar nova senha</label>
+                <input id="authTrocaConfirmaSenha" type="password" autocomplete="new-password" minlength="8" required />
+              </div>
+            </div>
+            <p class="auth-message" id="authTrocaMsg" role="alert" hidden></p>
+            <div class="actions">
+              <button type="submit">Salvar e continuar</button>
+              <button type="button" class="ghost" id="authTrocaSairBtn">Sair</button>
+            </div>
+          </form>
+        </div>`;
+      document.body.appendChild(modal);
+      adicionarVerSenha(modal);
+
+      modal.addEventListener("cancel", (e) => e.preventDefault()); // Esc não fecha
+      modal.querySelector("#authTrocaSairBtn").addEventListener("click", () => {
+        resolve(false);
+        signOut();
+      });
+      modal.querySelector("#authTrocaObrigatoriaForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const msg = modal.querySelector("#authTrocaMsg");
+        const senha = modal.querySelector("#authTrocaNovaSenha").value;
+        const confirma = modal.querySelector("#authTrocaConfirmaSenha").value;
+        const erro = validarSenha(senha, confirma);
+        if (erro) return mostrarMensagem(msg, erro, "erro");
+
+        const btn = event.submitter || modal.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        const { error } = await db.auth.updateUser({ password: senha });
+        if (error) {
+          btn.disabled = false;
+          return mostrarMensagem(msg, traduzirErro(error), "erro");
+        }
+        await concluirTrocaSenha();
+        modal.close();
+        modal.remove();
+        document.body.classList.remove("modal-open");
+        resolve(true);
+      });
+
+      modal.showModal();
+      document.body.classList.add("modal-open");
+      modal.querySelector("#authTrocaNovaSenha").focus();
+    });
+  }
+
   // ── login.html ─────────────────────────────────────────────────────────────
 
   async function initLoginPage(recuperacao, erroNaUrl) {
     const params = new URLSearchParams(window.location.search);
     const next = destinoSeguro(params.get("next"));
+    // "redefinir" só aparece se alguém abrir um link de recuperação antigo do e-mail.
     const views = {
       login: document.getElementById("loginView"),
-      cadastro: document.getElementById("signupView"),
-      recuperar: document.getElementById("recoverView"),
       redefinir: document.getElementById("resetView")
     };
     const msg = document.getElementById("authMessage");
@@ -429,6 +517,8 @@
       inativo: "Seu usuário está aguardando liberação ou foi desativado. Fale com um administrador.",
       erro: "Não foi possível validar seu acesso. Tente entrar novamente."
     };
+    // Link antigo/expirado de recuperação: sem a tela de pedir novo link, orienta a falar com o admin.
+    const avisoLinkInvalido = "O link expirou ou é inválido. Peça ao administrador para redefinir sua senha.";
 
     recuperacao.onChange = () => mostrarView("redefinir");
     let mensagemInicial = null;
@@ -465,43 +555,8 @@
       });
     });
 
-    document.getElementById("signupForm").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const nome = document.getElementById("signupNome").value.trim();
-      const email = document.getElementById("signupEmail").value.trim();
-      const senha = document.getElementById("signupSenha").value;
-      const confirma = document.getElementById("signupConfirma").value;
-      if (!nome || !email) return mostrarMensagem(msg, "Informe nome e e-mail.", "erro");
-      const erro = validarSenha(senha, confirma);
-      if (erro) return mostrarMensagem(msg, erro, "erro");
-
-      await comBotaoOcupado(event, "Enviando...", async () => {
-        const { error } = await db.auth.signUp({
-          email,
-          password: senha,
-          options: { data: { nome }, emailRedirectTo: urlDaPagina(PAGINA_LOGIN) }
-        });
-        if (error) return mostrarMensagem(msg, traduzirErro(error), "erro");
-        await db.auth.signOut();
-        event.target.reset();
-        mostrarView("login");
-        mostrarMensagem(msg,
-          "Solicitação enviada. Você poderá entrar com este e-mail e senha assim que um administrador liberar seu acesso.",
-          "sucesso");
-      });
-    });
-
-    document.getElementById("recoverForm").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const email = document.getElementById("recoverEmail").value.trim();
-      if (!email) return mostrarMensagem(msg, "Informe seu e-mail.", "erro");
-
-      await comBotaoOcupado(event, "Enviando...", async () => {
-        const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: urlDaPagina(PAGINA_LOGIN) });
-        if (error) return mostrarMensagem(msg, traduzirErro(error), "erro");
-        mostrarMensagem(msg, "Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.", "sucesso");
-      });
-    });
+    // "Solicitar acesso" e "Esqueci minha senha" foram removidos (o usuário pediu):
+    // acesso novo e senha esquecida são resolvidos pelo admin em usuarios.html.
 
     document.getElementById("resetForm").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -513,6 +568,7 @@
       await comBotaoOcupado(event, "Salvando...", async () => {
         const { error } = await db.auth.updateUser({ password: senha });
         if (error) return mostrarMensagem(msg, traduzirErro(error), "erro");
+        await concluirTrocaSenha();
         await db.auth.signOut();
         window.history.replaceState(null, "", PAGINA_LOGIN);
         mostrarView("login");
@@ -524,7 +580,7 @@
     if (mensagemInicial) {
       mostrarMensagem(msg, mensagemInicial, "erro");
     } else if (erroNaUrl) {
-      mostrarMensagem(msg, "O link expirou ou é inválido. Solicite um novo link de recuperação.", "erro");
+      mostrarMensagem(msg, avisoLinkInvalido, "erro");
     } else if (motivos[params.get("motivo")]) {
       mostrarMensagem(msg, motivos[params.get("motivo")], "erro");
     }
@@ -548,10 +604,6 @@
       return valor;
     }
     return "index.html";
-  }
-
-  function urlDaPagina(pagina) {
-    return new URL(pagina, window.location.href).href.split("?")[0].split("#")[0];
   }
 
   async function comBotaoOcupado(event, texto, fn) {
@@ -583,7 +635,17 @@
     if (/already registered|already been registered/i.test(texto)) return "Este e-mail já está cadastrado.";
     if (/password should be at least/i.test(texto)) return "A senha não atende ao tamanho mínimo exigido.";
     if (/should be different/i.test(texto)) return "A nova senha deve ser diferente da atual.";
-    if (/rate limit|too many/i.test(texto)) return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+    const codigo = String((error && error.code) || "");
+    if (/over_email_send_rate_limit/i.test(codigo) || /email rate limit/i.test(texto)) {
+      return "Limite de envio de e-mails do Supabase atingido (o servidor de e-mail padrão envia só 2 por hora). " +
+        "Aguarde até 1 hora, ou desligue \"Confirm email\" / configure um SMTP próprio no Supabase. [" + (codigo || texto) + "]";
+    }
+    if (/security purposes|only request this after/i.test(texto)) {
+      return "Aguarde alguns segundos antes de tentar de novo. [" + texto + "]";
+    }
+    if (/rate limit|too many/i.test(codigo + " " + texto)) {
+      return "Muitas tentativas em pouco tempo (limite do Supabase). Aguarde alguns minutos e tente novamente. [" + (codigo || texto) + "]";
+    }
     if (/signups? (are |is )?(not allowed|disabled)/i.test(texto)) return "O cadastro de novos usuários está desativado no Supabase (Authentication → Sign In / Providers → Email).";
     return texto || "Não foi possível concluir a operação.";
   }
@@ -605,6 +667,43 @@
     return String(value ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  // Botão "ver senha" (olho) em todo input[type=password] dentro de `raiz`.
+  // Chamado ao carregar a página e depois de criar os modais de senha deste arquivo.
+  // (Sem const no nível do arquivo: no login.html a IIFE retorna antes de chegar aqui.)
+  function adicionarVerSenha(raiz) {
+    const OLHO = '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+    const OLHO_FECHADO = '<path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.4 0-10-7-10-7a18.4 18.4 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/>';
+    (raiz || document).querySelectorAll('input[type="password"]:not([data-ver-senha])').forEach((input) => {
+      input.setAttribute("data-ver-senha", "");
+      const campo = document.createElement("span");
+      campo.className = "password-field";
+      input.parentNode.insertBefore(campo, input);
+      campo.appendChild(input);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "password-toggle";
+      btn.tabIndex = -1; // Tab vai direto para o próximo campo
+      campo.appendChild(btn);
+
+      const mostrar = (visivel) => {
+        input.type = visivel ? "text" : "password";
+        const rotulo = visivel ? "Ocultar senha" : "Mostrar senha";
+        btn.setAttribute("aria-label", rotulo);
+        btn.title = rotulo;
+        btn.setAttribute("aria-pressed", String(visivel));
+        btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${visivel ? OLHO_FECHADO : OLHO}</svg>`;
+      };
+      mostrar(false);
+      btn.addEventListener("click", () => {
+        mostrar(input.type === "password");
+        input.focus();
+      });
+      // Ao limpar o formulário (reset), volta a esconder.
+      if (input.form) input.form.addEventListener("reset", () => mostrar(false));
+    });
   }
 
   function whenDomReady() {

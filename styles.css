@@ -4075,3 +4075,33 @@ table.escala-table { min-width: 720px; }
 .combo-option--bloqueada:hover { background: transparent; }
 .atu-chip--conflito { background: #ffe4e4; color: #9b1c1c; }
 .atu-chip--conflito small { font-weight: 600; }
+
+/* ── Ver senha (olho nos campos de senha — auth.js adicionarVerSenha) ── */
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 42px; }
+.password-field .password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  border-radius: var(--radius-sm);
+}
+.password-field .password-toggle:hover,
+.password-field .password-toggle:active {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text);
+  transform: translateY(-50%);
+  box-shadow: none;
+}
+.password-field .password-toggle svg { width: 18px; height: 18px; }
+
+/* Vínculo usuário ↔ técnico (usuarios.html / setup.html) */
+.usuario-sem-tecnico { color: #9b1c1c; font-size: 0.8rem; font-weight: 600; }
