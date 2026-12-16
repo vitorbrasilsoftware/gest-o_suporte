@@ -186,7 +186,9 @@ declare
                                'sped_clients', 'sped_corrections', 'issues', 'implantacoes'];
   operacionais text[] := array['procedimentos', 'sped_clients', 'sped_corrections', 'issues', 'implantacoes'];
   cadastros    text[] := array['tecnicos', 'tipos_procedimento'];
-  -- Admin vê tudo; técnico só os registros atribuídos a ele; consulta nada.
+  -- Admin vê tudo; técnico os atribuídos a ele + os já feitos por outros técnicos
+  -- (consulta da equipe: procedimento concluído, SPED corrigido; mesma regra de
+  -- supabase/consulta_equipe.sql); consulta nada. Escrever: só os atribuídos.
   atribuidas   text[] := array['procedimentos', 'sped_corrections'];
   regra        text   := '(public.papel_atual() = ''admin'' or (public.papel_atual() = ''tecnico'' and public.tecnico_e_do_usuario(tecnico)))';
 begin
@@ -201,7 +203,11 @@ begin
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
 
     if t = any(atribuidas) then
-      execute format('create policy "leitura" on public.%I for select to authenticated using %s', t, regra);
+      execute format('create policy "leitura" on public.%I for select to authenticated using %s', t,
+        case t
+          when 'procedimentos' then '(public.papel_atual() = ''admin'' or (public.papel_atual() = ''tecnico'' and (public.tecnico_e_do_usuario(tecnico) or lower(status) in (''concluído'', ''concluido''))))'
+          else '(public.papel_atual() = ''admin'' or (public.papel_atual() = ''tecnico'' and (public.tecnico_e_do_usuario(tecnico) or lower(status) = ''corrigido'')))'
+        end);
     else
       execute format(
         'create policy "leitura" on public.%I for select to authenticated using (public.papel_atual() is not null)', t);
