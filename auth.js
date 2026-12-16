@@ -206,6 +206,7 @@
     senha: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
     recolher: '<path d="M15 18l-6-6 6-6"/>',
+    grupoSeta: '<path d="M6 9l6 6 6-6"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>'
   };
 
@@ -215,7 +216,7 @@
       { href: "agenda.html", label: "Agenda", icone: "agenda" },
       { href: "escala.html", label: "Escala", icone: "escala" }
     ] },
-    { grupo: "Operação", itens: [
+    { grupo: "Operação", recolhivel: true, itens: [
       { href: "sped.html", label: "SPED", icone: "sped" },
       { href: "procedimentos.html", label: "Procedimentos", icone: "procedimentos" },
       { href: "implantacoes.html", label: "Implantação", icone: "implantacao" },
@@ -233,6 +234,7 @@
   ];
 
   const SIDEBAR_KEY = "gs.sidebarRecolhido";
+  const grupoChave = (grupo) => `gs.menuGrupoFechado.${grupo}`;
 
   function icone(nome) {
     return `<svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome]}</svg>`;
@@ -248,7 +250,7 @@
 
   function montarMenuLateral() {
     const nome = auth.perfil.nome || auth.user.email;
-    const grupos = MENU.map(({ grupo, itens }) => {
+    const grupos = MENU.map(({ grupo, itens, recolhivel }) => {
       const visiveis = itens.filter((item) => (!item.admin || auth.can("admin")) && auth.rotinaLiberada(item.href));
       if (!visiveis.length) return "";
       const links = visiveis.map((item) => {
@@ -257,7 +259,15 @@
             ${icone(item.icone)}<span class="sidebar-label">${escapeHtml(item.label)}</span>
           </a>`;
       }).join("");
-      return `<div class="sidebar-group"><span class="sidebar-group-title">${escapeHtml(grupo)}</span>${links}</div>`;
+      if (!recolhivel) {
+        return `<div class="sidebar-group"><span class="sidebar-group-title">${escapeHtml(grupo)}</span>${links}</div>`;
+      }
+      const fechado = lerPreferencia(grupoChave(grupo)) === "1";
+      const rotulo = `${fechado ? "Expandir" : "Minimizar"} ${grupo}`;
+      return `<div class="sidebar-group sidebar-group--recolhivel${fechado ? " sidebar-group--fechado" : ""}" data-grupo="${escapeHtml(grupo)}">
+          <button type="button" class="sidebar-group-title sidebar-group-toggle" aria-expanded="${!fechado}" title="${escapeHtml(rotulo)}" aria-label="${escapeHtml(rotulo)}">
+            <span>${escapeHtml(grupo)}</span>${icone("grupoSeta")}
+          </button>${links}</div>`;
     }).join("");
 
     const sidebar = document.createElement("aside");
@@ -321,6 +331,19 @@
       const btn = sidebar.querySelector("#sidebarCollapseBtn");
       btn.setAttribute("aria-label", rotulo);
       btn.title = rotulo;
+    });
+
+    sidebar.querySelectorAll(".sidebar-group-toggle").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const grupoEl = btn.closest(".sidebar-group");
+        const nomeGrupo = grupoEl.dataset.grupo;
+        const fechado = grupoEl.classList.toggle("sidebar-group--fechado");
+        gravarPreferencia(grupoChave(nomeGrupo), fechado ? "1" : "0");
+        const rotulo = `${fechado ? "Expandir" : "Minimizar"} ${nomeGrupo}`;
+        btn.setAttribute("aria-expanded", String(!fechado));
+        btn.setAttribute("aria-label", rotulo);
+        btn.title = rotulo;
+      });
     });
 
     sidebar.querySelector("#authLogoutBtn").addEventListener("click", signOut);

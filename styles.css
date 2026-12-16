@@ -2519,6 +2519,8 @@ td:nth-child(10) {
 
 .agenda-badge--proc { background: var(--accent); color: var(--dark); }
 .agenda-badge--sped { background: #5b9bd5; color: #fff; }
+.agenda-badge--atu { background: #8e6cc9; color: #fff; }
+.status-realizada { background: #dcf7df; color: #15622b; }
 
 .agenda-card-time {
   font-size: 0.82rem;
@@ -2627,7 +2629,7 @@ body.has-sidebar.sidebar-collapsed {
    o espaço do menu já sai do padding do body. */
 body.has-sidebar .container {
   width: 100%;
-  max-width: 1280px;
+  max-width: 1640px;
   padding-left: 32px;
   padding-right: 32px;
 }
@@ -2757,6 +2759,46 @@ body.has-sidebar .container {
   letter-spacing: 0.12em;
   color: rgba(185, 203, 192, 0.55);
   white-space: nowrap;
+}
+
+/* Grupo minimizável do menu (ex.: Operação) */
+.app-sidebar button.sidebar-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 12px 6px;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-align: left;
+  color: rgba(185, 203, 192, 0.55);
+}
+
+.app-sidebar button.sidebar-group-toggle:hover {
+  background: transparent;
+  color: var(--sidebar-text-strong);
+}
+
+.sidebar-group-toggle .sidebar-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transition: transform 0.2s var(--ease);
+}
+
+.sidebar-group--fechado .sidebar-group-toggle .sidebar-icon {
+  transform: rotate(-90deg);
+}
+
+/* Fechado: some tudo, menos a página atual */
+body:not(.sidebar-collapsed) .sidebar-group--fechado .sidebar-link:not(.active) {
+  display: none;
 }
 
 .sidebar-link {
@@ -3025,6 +3067,14 @@ body.sidebar-collapsed .app-sidebar button.sidebar-action {
     padding: 0 12px;
   }
 
+  body.sidebar-collapsed .sidebar-group--fechado .sidebar-link:not(.active) {
+    display: none;
+  }
+
+  body.sidebar-collapsed .app-sidebar button.sidebar-group-toggle {
+    padding: 4px 12px 6px;
+  }
+
   body.sidebar-collapsed .sidebar-user-info {
     justify-content: flex-start;
     padding: 0 4px;
@@ -3214,6 +3264,11 @@ body.sidebar-collapsed .app-sidebar button.sidebar-action {
 
 .auth-card h2 {
   margin-bottom: 4px;
+}
+
+/* Título seguido direto do formulário (ex.: "Entrar"): espaço antes do primeiro campo */
+.auth-card h2 + form {
+  margin-top: 18px;
 }
 
 .auth-field {

@@ -5,7 +5,9 @@
 --   tipo 'estacao' — atualização das estações (estacoes = quais/quantas).
 --   realizada + realizada_em + confirmado_por registram a confirmação de que a
 --   atualização foi feita.
--- Visibilidade: o admin vê todas; o técnico só as atribuídas a ele.
+-- Visibilidade: o admin vê todas; o técnico as atribuídas a ele + as realizadas
+-- por outros técnicos. O técnico cadastra atualizações dele (só para cliente
+-- cadastrado) e confirma; editar e excluir é só do admin.
 
 create table if not exists public.atualizacoes (
   id text primary key,
@@ -106,6 +108,32 @@ create trigger atualizacoes_cliente_um_tecnico
   before insert or update on public.atualizacoes
   for each row execute function public.atualizacoes_cliente_um_tecnico();
 
+-- ── Técnico só cadastra para cliente cadastrado ─────────────────────────────
+-- O técnico não cadastra cliente pela tela de atualizações: se o cliente não
+-- existe em public.clientes, ele pede ao administrador para cadastrá-lo.
+create or replace function public.atualizacoes_cliente_cadastrado()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.papel_atual() = 'admin' then
+    return new;
+  end if;
+  if not exists (select 1 from public.clientes c where lower(trim(c.nome)) = lower(trim(new.cliente))) then
+    raise exception 'O cliente "%" não está cadastrado. Peça a um administrador para cadastrá-lo.', new.cliente
+      using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists atualizacoes_cliente_cadastrado on public.atualizacoes;
+create trigger atualizacoes_cliente_cadastrado
+  before insert on public.atualizacoes
+  for each row execute function public.atualizacoes_cliente_cadastrado();
+
 -- ── Técnico só confirma ─────────────────────────────────────────────────────
 -- A policy de UPDATE deixa o técnico alterar a linha dele; este trigger
 -- garante que a única alteração possível seja marcar como realizada (não muda
@@ -156,13 +184,16 @@ begin
   revoke all on public.atualizacoes from anon;
   grant select, insert, update, delete on public.atualizacoes to authenticated;
 
-  -- Admin: tudo. Técnico: vê só as atribuídas a ele e só pode marcá-las como
-  -- realizadas (trigger acima); não cria, não edita, não exclui. Consulta: nada.
+  -- Admin: tudo. Técnico: vê as atribuídas a ele + as já realizadas por outros
+  -- técnicos (consulta da equipe); cadastra atualizações atribuídas a ele
+  -- (cliente cadastrado — validado na tela) e só pode marcar as dele como
+  -- realizadas (trigger acima); não edita, não exclui. Consulta: nada.
   create policy "leitura" on public.atualizacoes for select to authenticated
     using (public.papel_atual() = 'admin'
-      or (public.papel_atual() = 'tecnico' and public.atualizacao_do_usuario(tecnico)));
+      or (public.papel_atual() = 'tecnico' and (public.atualizacao_do_usuario(tecnico) or realizada)));
   create policy "escrita_insert" on public.atualizacoes for insert to authenticated
-    with check (public.papel_atual() = 'admin');
+    with check (public.papel_atual() = 'admin'
+      or (public.papel_atual() = 'tecnico' and public.atualizacao_do_usuario(tecnico)));
   create policy "escrita_update" on public.atualizacoes for update to authenticated
     using (public.papel_atual() = 'admin'
       or (public.papel_atual() = 'tecnico' and public.atualizacao_do_usuario(tecnico)))

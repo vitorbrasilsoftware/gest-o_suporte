@@ -7,6 +7,9 @@ const state = {
   spedCorrections: [],
   spedClients: [],
   procedimentos: [],
+  // Consulta da equipe (abas de corrigidos/concluídos): os meus + os já feitos por outros.
+  spedCorrectionsEquipe: [],
+  procedimentosEquipe: [],
   diario: [],
   diarioSelectedClient: "",
   activeSpedTab: "todos",
@@ -287,6 +290,7 @@ const refs = {
   usuarioSenhaConfirma: document.getElementById("usuarioSenhaConfirma"),
   usuarioSenhaTrocar: document.getElementById("usuarioSenhaTrocar"),
   atuAviso: document.getElementById("atuAviso"),
+  atuClienteAjuda: document.getElementById("atuClienteAjuda"),
   atuSearchInput: document.getElementById("atuSearchInput"),
   atuTipoFilter: document.getElementById("atuTipoFilter"),
   atuSituacaoFilter: document.getElementById("atuSituacaoFilter"),
@@ -704,7 +708,7 @@ async function initApp() {
     if (refs.usuarioTableBody || refs.tecnicoTableBody) await loadUsuarios();
     if (refs.fvCienciaTableBody) await loadFvCiencias();
     if (refs.escalaTurnosGrid) await loadEscala();
-    if (refs.atuTableBody) await loadAtualizacoes();
+    if (refs.atuTableBody || refs.homeTodayList) await loadAtualizacoes();
     if (refs.tdiLista) await loadTdis();
   } catch (_) {
     alert("Nao foi possivel conectar ao Supabase. Verifique a configuracao em supabase-config.js.");
@@ -915,6 +919,10 @@ function updateState(data) {
   state.spedCorrections = registrosDoUsuario(Array.isArray(data.spedCorrections) ? data.spedCorrections : []);
   state.spedClients = Array.isArray(data.spedClients) ? data.spedClients : [];
   state.procedimentos = registrosDoUsuario(Array.isArray(data.procedimentos) ? data.procedimentos : []);
+  // Consulta da equipe: os meus + os já feitos por outros técnicos. Usados só
+  // nas abas de corrigidos (SPED) e concluídos (procedimentos).
+  state.spedCorrectionsEquipe = registrosDaEquipe(Array.isArray(data.spedCorrections) ? data.spedCorrections : [], spedFeito);
+  state.procedimentosEquipe = registrosDaEquipe(Array.isArray(data.procedimentos) ? data.procedimentos : [], procFeito);
   state.diario = Array.isArray(data.diario) ? data.diario : [];
   state.clientes = Array.isArray(data.clientes) ? data.clientes : [];
   state.tiposProcedimento = Array.isArray(data.tiposProcedimento) ? data.tiposProcedimento : [];
@@ -942,6 +950,34 @@ function spedAcoesHtml(item) {
       <button type="button" onclick="editSpedCorrection('${escapeAttribute(item.id)}')">Editar</button>
       <button type="button" class="ghost" onclick="deleteSpedCorrection('${escapeAttribute(item.id)}')">Excluir</button>
     </div>`;
+}
+
+// ── Consulta da equipe (o usuário pediu) ──
+// O que já foi feito (SPED corrigido, procedimento concluído, atualização
+// realizada) fica visível para todos os técnicos, para pesquisar o trabalho dos
+// colegas; o que está pendente continua só do técnico responsável. Alterar
+// continua só no que é do técnico. RLS: supabase/consulta_equipe.sql.
+function spedFeito(item) {
+  return normalizeText(item.status) === "corrigido";
+}
+
+function procFeito(item) {
+  return normalizeText(item.status) === "concluido";
+}
+
+function registrosDaEquipe(items, feito) {
+  if (!window.auth || usuarioVeTudo()) return items;
+  if (window.auth.papel !== "tecnico") return [];
+  const meus = new Set(registrosDoUsuario(items));
+  return items.filter((item) => meus.has(item) || feito(item));
+}
+
+// Procedimento: admin altera qualquer um; técnico só os dele.
+function podeAlterarProcedimento(item) {
+  if (!window.auth || usuarioVeTudo()) return true;
+  if (!window.auth.can("write")) return false;
+  const meu = normalizeText(tecnicoDoUsuario());
+  return Boolean(meu) && normalizeText(item.tecnico) === meu;
 }
 
 // Técnico do usuário logado — mesmo critério da RLS: cadastro de técnico com o
@@ -1028,7 +1064,9 @@ function requiredPermission(path, method) {
   if (method === "DELETE" && path.startsWith("/api/tdis/")) return "admin";
   // SPED: técnico cria; só o admin edita/exclui (espelha supabase/sped_somente_admin.sql).
   if ((method === "PUT" || method === "DELETE") && /^\/api\/sped(-clients)?\//.test(path)) return "admin";
-  // Atualizações: só o admin cadastra/edita/exclui; o técnico só confirma.
+  // Atualizações: técnico cadastra (atribuídas a ele) e confirma; editar e
+  // excluir é só do admin (espelha supabase/atualizacoes.sql).
+  if (method === "POST" && /^\/api\/atualizacoes(-lote)?$/.test(path)) return "write";
   if (/^\/api\/atualizacoes(-lote)?(\/|$)/.test(path)) return "admin";
   if (/^\/api\/(tecnicos|tipos-procedimento)(\/|$)/.test(path)) return "admin";
   if (method === "DELETE" && path.startsWith("/api/clientes/")) return "admin";
@@ -1676,7 +1714,11 @@ function readStoredArray(key) {
 }
 
 function exportBackup() {
-  if (!usuarioVeTudo() && !confirm("Este backup terá só os SPED e procedimentos que você consegue ver (os atribuídos a você). Não use para restaurar o sistema inteiro. Continuar?")) return;
+  // Backup é só do admin (o usuário pediu): o card fica oculto para os outros papéis.
+  if (!window.auth?.can("admin")) {
+    alert("Somente administradores podem exportar o backup.");
+    return;
+  }
   const backup = {
     schemaVersion: 1,
     app: "gestao-suporte",
@@ -2194,7 +2236,9 @@ function renderProcedimentos() {
   const selectedClient = normalizeText(refs.procClientFilter ? refs.procClientFilter.value : "");
   const isConcluido = state.activeProcTab === "concluido";
 
-  const filtered = state.procedimentos.filter((item) => {
+  // Aba de concluídos: inclui os concluídos de outros técnicos (consulta da equipe).
+  const base = isConcluido ? state.procedimentosEquipe : state.procedimentos;
+  const filtered = base.filter((item) => {
     const fullText = normalizeText(`${item.tipo} ${item.status} ${item.tecnico} ${item.telefone || ""} ${item.dataAgendamento || ""} ${item.horario || ""} ${item.dataFinalizacao || ""} ${item.observacao}`);
     const matchesClient = !selectedClient || normalizeText(item.cliente) === selectedClient;
     const matchesText = !term || fullText.includes(term) || normalizeText(item.cliente).includes(term);
@@ -2212,7 +2256,7 @@ function renderProcedimentos() {
   filtered.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 
   if (refs.procClientFilter) {
-    const clients = [...new Set(state.procedimentos.map((p) => p.cliente).filter(Boolean))].sort();
+    const clients = [...new Set(base.map((p) => p.cliente).filter(Boolean))].sort();
     const currentSelected = refs.procClientFilter.value;
     refs.procClientFilter.innerHTML = `<option value="">Todos os clientes</option>${clients.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}`;
     if (clients.includes(currentSelected)) refs.procClientFilter.value = currentSelected;
@@ -2309,14 +2353,21 @@ function renderProcGroupedRow(item) {
     escapeHtml(formatDate(item.dataFinalizacao || "")),
   ];
   const actionsCell = `<div class="small-actions">${obsBtn}
-      <button type="button" onclick="editProcedimento('${escapeAttribute(item.id)}')">Editar</button>
-      <button type="button" class="ghost" onclick="deleteProcedimento('${escapeAttribute(item.id)}')">Excluir</button>
+      ${procAcoesHtml(item)}
     </div>`;
   return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}<td class="col-dias"><span class="dias-val">${dias !== "" ? escapeHtml(String(dias)) : "—"}</span></td><td>${actionsCell}</td></tr>`;
 }
 
+// Editar/Excluir só em procedimento que o usuário pode alterar (os de outros
+// técnicos aparecem na aba de concluídos só para consulta).
+function procAcoesHtml(item) {
+  if (!podeAlterarProcedimento(item)) return "";
+  return `<button type="button" onclick="editProcedimento('${escapeAttribute(item.id)}')">Editar</button>
+      <button type="button" class="ghost" onclick="deleteProcedimento('${escapeAttribute(item.id)}')">Excluir</button>`;
+}
+
 function openProcObsModal(id) {
-  const item = state.procedimentos.find((p) => String(p.id) === String(id));
+  const item = state.procedimentosEquipe.find((p) => String(p.id) === String(id));
   if (!item || !refs.procObsModal) return;
   if (refs.procObsContent) refs.procObsContent.textContent = item.observacao || "";
   openModal(refs.procObsModal);
@@ -2350,8 +2401,7 @@ function renderProcTableRow(item) {
     escapeHtml(formatDate(item.dataFinalizacao || "")),
   ];
   const actionsCell = `<div class="small-actions">${obsBtn}
-      <button type="button" onclick="editProcedimento('${escapeAttribute(item.id)}')">Editar</button>
-      <button type="button" class="ghost" onclick="deleteProcedimento('${escapeAttribute(item.id)}')">Excluir</button>
+      ${procAcoesHtml(item)}
     </div>`;
   return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}<td class="col-dias"><span class="dias-val">${dias !== "" ? escapeHtml(String(dias)) : "—"}</span></td><td>${actionsCell}</td></tr>`;
 }
@@ -2372,7 +2422,9 @@ function renderSpedCorrections() {
   const term = normalizeText(refs.spedSearchInput.value);
   const month = refs.spedMonthFilter.value;
   const selectedClient = normalizeText(refs.spedClientFilter.value);
-  const filtered = state.spedCorrections.filter((item) => {
+  // Aba de corrigidos: inclui os corrigidos de outros técnicos (consulta da equipe).
+  const base = state.activeSpedTab === "corrigido" ? state.spedCorrectionsEquipe : state.spedCorrections;
+  const filtered = base.filter((item) => {
     const fullText = normalizeText(`${item.competencia} ${item.tipo} ${item.status} ${item.tecnico} ${item.telefone || ""} ${getSpedDateValue(item, "dataAgendamento", "data_agendamento")} ${getSpedDateValue(item, "horarioAgendamento", "horario_agendamento")} ${getSpedDateValue(item, "dataFinalizacao", "data_finalizacao")} ${item.observacao}`);
     const matchesClient = !selectedClient || normalizeText(item.cliente) === selectedClient;
     const matchesText = !term || fullText.includes(term);
@@ -4763,16 +4815,18 @@ function atuTecnicoDoUsuario() {
   return tecnicoDoUsuario();
 }
 
-// O técnico só enxerga as atualizações atribuídas a ele; o admin vê todas.
+// O admin vê todas; o técnico vê as atribuídas a ele + as já realizadas por
+// outros técnicos (consulta da equipe); consulta não vê nenhuma.
 function atuAtualizacoesVisiveis() {
-  return registrosDoUsuario(state.atualizacoes || []);
+  return registrosDaEquipe(state.atualizacoes || [], (a) => a.realizada);
 }
 
 function populateAtuTecnicoFilter() {
   if (!refs.atuTecnicoFilter) return;
   const campo = refs.atuTecnicoFilter.closest(".filter-field");
-  if (campo) campo.style.display = atuEhAdmin() ? "" : "none";
-  if (!atuEhAdmin()) { refs.atuTecnicoFilter.value = ""; return; }
+  const mostra = atuEhAdmin() || Boolean(window.auth && window.auth.papel === "tecnico");
+  if (campo) campo.style.display = mostra ? "" : "none";
+  if (!mostra) { refs.atuTecnicoFilter.value = ""; return; }
   const atual = refs.atuTecnicoFilter.value;
   const nomes = atuTecnicosNomes((state.atualizacoes || []).map((a) => a.tecnico));
   refs.atuTecnicoFilter.innerHTML = `<option value="">Todos</option>` +
@@ -4790,7 +4844,7 @@ function renderAtualizacoes() {
     if (state.atualizacoesErro) {
       aviso = "Não foi possível carregar as atualizações. Rode supabase/atualizacoes.sql no SQL Editor do Supabase.";
     } else if (!atuEhAdmin() && window.auth && window.auth.papel === "tecnico") {
-      aviso = `Mostrando só as atualizações atribuídas a você (${atuTecnicoDoUsuario() || "técnico não identificado"}).`;
+      aviso = "";
     } else if (!atuEhAdmin()) {
       aviso = "As atualizações ficam visíveis só para o administrador e para o técnico responsável.";
     }
@@ -4884,7 +4938,7 @@ function renderAtuClientMenu() {
         ? `<div class="combo-option combo-option--bloqueada" title="Cliente com atualização pendente com ${escapeAttribute(dono)}">${escapeHtml(c.nome)}${nota}</div>`
         : `<button type="button" class="combo-option" data-atu-cliente="${escapeAttribute(c.nome)}">${escapeHtml(c.nome)}${nota}</button>`;
     }).join("")
-    : `<div class="combo-empty">Nenhum cliente encontrado.</div>`;
+    : `<div class="combo-empty">${typed ? escapeHtml(atuMensagemClienteNaoCadastrado()) : "Nenhum cliente encontrado."}</div>`;
   refs.atuClientMenu.querySelectorAll("[data-atu-cliente]").forEach((btn) => {
     btn.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -4925,6 +4979,15 @@ function atuConflitosTecnico(clientes, tecnico, ignorarId) {
 function atuMensagemConflito(conflitos) {
   const linhas = conflitos.map(({ cliente, dono }) => `- ${cliente}: pendente com ${dono}`).join("\n");
   return `Estes clientes já têm atualização pendente com outro técnico e não podem ser atribuídos a este:\n\n${linhas}\n\nConclua (Realizado) ou reatribua a atualização existente antes.`;
+}
+
+// Atualização só para cliente cadastrado. O técnico não cadastra cliente por
+// aqui: pede ao administrador (o usuário pediu).
+function atuMensagemClienteNaoCadastrado(nome) {
+  const quem = nome ? `"${nome}" não é um cliente cadastrado.` : "Cliente não cadastrado.";
+  return atuEhAdmin()
+    ? `${quem} Cadastre-o em Clientes para incluí-lo na agenda de atualizações.`
+    : `${quem} Peça a um administrador para cadastrá-lo e depois inclua-o na agenda de atualizações.`;
 }
 
 function atuModoLote() {
@@ -4982,6 +5045,8 @@ function onAtuClienteKeydown(event) {
     atuAdicionarClienteLote(alvo.nome);
     refs.atuCliente.value = "";
     renderAtuClientMenu();
+  } else if (!parecidos.length) {
+    alert(atuMensagemClienteNaoCadastrado(texto));
   }
 }
 
@@ -5025,6 +5090,11 @@ function openAtualizacaoModal(item) {
   if (refs.atuLoteRow) refs.atuLoteRow.hidden = Boolean(item);
   if (refs.atuClienteLabel) refs.atuClienteLabel.textContent = item ? "Cliente" : "Clientes";
   refs.atuCliente.placeholder = item ? "" : "Busque e escolha um ou mais clientes...";
+  if (refs.atuClienteAjuda) {
+    refs.atuClienteAjuda.textContent = atuEhAdmin()
+      ? "Só clientes cadastrados. Cliente novo: cadastre-o antes em Clientes."
+      : "Só clientes cadastrados. Se o cliente não aparecer na lista, peça a um administrador para cadastrá-lo.";
+  }
   renderAtuClientesLote();
   if (meuTecnico) {
     refs.atuTecnico.innerHTML = `<option value="${escapeAttribute(meuTecnico)}">${escapeHtml(meuTecnico)}</option>`;
@@ -5070,7 +5140,7 @@ async function saveAtualizacao(event) {
   const cliente = refs.atuCliente.value.trim();
   const clienteCadastrado = state.clientes.find((c) => normalizeText(c.nome) === normalizeText(cliente));
   if (!clienteCadastrado) {
-    alert("Selecione um cliente cadastrado.");
+    alert(cliente ? atuMensagemClienteNaoCadastrado(cliente) : "Selecione um cliente cadastrado.");
     refs.atuCliente.focus();
     return;
   }
@@ -5125,7 +5195,7 @@ async function saveAtualizacoesLote() {
   const adicionado = digitado ? atuAdicionarClienteLote(digitado) : true;
   if (adicionado !== true) {
     // false = não é cliente cadastrado; "conflito" = o aviso já foi mostrado.
-    if (adicionado === false) alert(`"${digitado}" não é um cliente cadastrado. Escolha na lista.`);
+    if (adicionado === false) alert(atuMensagemClienteNaoCadastrado(digitado));
     refs.atuCliente.focus();
     return;
   }
@@ -7337,7 +7407,33 @@ function storageDateKey(stored) {
 }
 
 function isHomeItemFinalizado(item) {
+  if (item._type === "atu") return item.realizada === true;
   return HOME_FINAL_STATUS[item._type].includes(normalizeText(item.status));
+}
+
+const HOME_TIPOS = {
+  proc: { badge: "Proc", classe: "agenda-badge--proc", href: "procedimentos.html" },
+  sped: { badge: "SPED", classe: "agenda-badge--sped", href: "sped.html" },
+  atu: { badge: "Atualização", classe: "agenda-badge--atu", href: "atualizacoes.html" },
+};
+
+// Procedimentos e SPED (pela data de agendamento) + atualizações (pela data prevista).
+function getHomeItemsByDate() {
+  const map = getAgendaItemsByDate();
+  const rotinaOk = !window.auth || !window.auth.rotinaLiberada || window.auth.rotinaLiberada("atualizacoes.html");
+  if (rotinaOk) {
+    registrosDoUsuario(state.atualizacoes || []).forEach((a) => {
+      if (!a.dataPrevista) return;
+      (map[a.dataPrevista] = map[a.dataPrevista] || []).push({
+        ...a,
+        _type: "atu",
+        dataAgendamento: a.dataPrevista,
+        tipo: [`Atualização de ${a.tipo === "estacao" ? "estações" : "banco"}`, a.versao].filter(Boolean).join(" · "),
+        status: a.realizada ? "Realizada" : "Pendente",
+      });
+    });
+  }
+  return map;
 }
 
 function renderHomeToday() {
@@ -7346,11 +7442,12 @@ function renderHomeToday() {
   const todayKey = storageDateKey(todayAsStorageDate());
   const hoje = [];
   const atrasados = [];
-  Object.entries(getAgendaItemsByDate()).forEach(([date, items]) => {
+  Object.entries(getHomeItemsByDate()).forEach(([date, items]) => {
     const key = storageDateKey(date);
     if (key === todayKey) hoje.push(...items);
     else if (key && key < todayKey) atrasados.push(...items.filter((i) => !isHomeItemFinalizado(i)));
   });
+  hoje.sort((a, b) => (a.horario || a.horarioAgendamento || "").localeCompare(b.horario || b.horarioAgendamento || ""));
   atrasados.sort((a, b) => storageDateKey(a.dataAgendamento).localeCompare(storageDateKey(b.dataAgendamento)));
 
   const pendentesHoje = hoje.filter((i) => !isHomeItemFinalizado(i)).length;
@@ -7385,19 +7482,19 @@ function renderHomeToday() {
 }
 
 function renderHomeItem(item, showDate) {
-  const isProc = item._type === "proc";
+  const t = HOME_TIPOS[item._type] || HOME_TIPOS.proc;
   const horario = item.horario || item.horarioAgendamento || "";
   const quando = showDate ? formatDate(item.dataAgendamento) : horario || "—";
-  const tipo = isProc ? item.tipo : [item.tipo, item.competencia].filter(Boolean).join(" · ");
+  const tipo = item._type === "sped" ? [item.tipo, item.competencia].filter(Boolean).join(" · ") : item.tipo;
   return `
     <li>
-      <a class="today-item${isHomeItemFinalizado(item) ? " today-item--done" : ""}" href="${isProc ? "procedimentos.html" : "sped.html"}">
+      <a class="today-item${isHomeItemFinalizado(item) ? " today-item--done" : ""}" href="${t.href}">
         <span class="today-item-time">${escapeHtml(quando)}</span>
         <span class="today-item-main">
           <strong>${escapeHtml(item.cliente || "")}</strong>
           <small>${escapeHtml(tipo || "")}${item.tecnico ? ` · ${escapeHtml(item.tecnico)}` : ""}</small>
         </span>
-        <span class="agenda-badge ${isProc ? "agenda-badge--proc" : "agenda-badge--sped"}">${isProc ? "Proc" : "SPED"}</span>
+        <span class="agenda-badge ${t.classe}">${t.badge}</span>
         <span class="status ${getStatusClass(item.status)}">${escapeHtml(item.status === "Em correcao" ? "Em correção" : item.status || "")}</span>
       </a>
     </li>`;
